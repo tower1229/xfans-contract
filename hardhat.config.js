@@ -10,11 +10,28 @@ const BSCSCAN_API_KEY = process.env.BSCSCAN_API_KEY || "";
 const POLYGONSCAN_API_KEY = process.env.POLYGONSCAN_API_KEY || "";
 const ARBISCAN_API_KEY = process.env.ARBISCAN_API_KEY || "";
 const OPTIMISM_API_KEY = process.env.OPTIMISM_API_KEY || "";
+const SEPOLIA_RPC_URL =
+  process.env.SEPOLIA_RPC_URL ||
+  "https://eth-sepolia.g.alchemy.com/v2/your-api-key";
+
+// 添加任务来请求商品信息
+task("request-product", "请求商品信息更新")
+  .addParam("productId", "商品ID")
+  .setAction(async (taskArgs, hre) => {
+    // 设置环境变量，供脚本使用
+    process.env.PRODUCT_ID = taskArgs.productId;
+
+    // 运行请求脚本
+    await hre.run("run", {
+      script: "scripts/request-product-info.js",
+      network: hre.network.name,
+    });
+  });
 
 /** @type import('hardhat/config').HardhatUserConfig */
 module.exports = {
   solidity: {
-    version: "0.8.19",
+    version: "0.8.20",
     settings: {
       optimizer: {
         enabled: true,
@@ -25,8 +42,11 @@ module.exports = {
   networks: {
     localhost: {
       url: "http://127.0.0.1:8545",
+      chainId: 31337,
     },
-    hardhat: {},
+    hardhat: {
+      chainId: 31337,
+    },
     ethereum: {
       url: `https://mainnet.infura.io/v3/${process.env.INFURA_API_KEY}`,
       accounts: [PRIVATE_KEY],
@@ -38,9 +58,10 @@ module.exports = {
       chainId: 5,
     },
     sepolia: {
-      url: `https://sepolia.infura.io/v3/${process.env.INFURA_API_KEY}`,
+      url: SEPOLIA_RPC_URL,
       accounts: [PRIVATE_KEY],
       chainId: 11155111,
+      saveDeployments: true,
     },
     bsc: {
       url: "https://bsc-dataseed.binance.org/",
@@ -101,5 +122,14 @@ module.exports = {
   gasReporter: {
     enabled: process.env.REPORT_GAS !== undefined,
     currency: "USD",
+  },
+  paths: {
+    sources: "./contracts",
+    tests: "./test",
+    cache: "./cache",
+    artifacts: "./artifacts",
+  },
+  mocha: {
+    timeout: 40000,
   },
 };
