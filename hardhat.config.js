@@ -14,20 +14,6 @@ const SEPOLIA_RPC_URL =
   process.env.SEPOLIA_RPC_URL ||
   "https://eth-sepolia.g.alchemy.com/v2/your-api-key";
 
-// 添加任务来请求商品信息
-task("request-product", "请求商品信息更新")
-  .addParam("productId", "商品ID")
-  .setAction(async (taskArgs, hre) => {
-    // 设置环境变量，供脚本使用
-    process.env.PRODUCT_ID = taskArgs.productId;
-
-    // 运行请求脚本
-    await hre.run("run", {
-      script: "scripts/request-product-info.js",
-      network: hre.network.name,
-    });
-  });
-
 /** @type import('hardhat/config').HardhatUserConfig */
 module.exports = {
   solidity: {

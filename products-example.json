@@ -1,0 +1,27 @@
+[
+    {
+        "id": "product1",
+        "price": "0.1",
+        "owner": "0x34d0B59D2E1262FD04445F7768F649fF6DC431a7"
+    },
+    {
+        "id": "product2",
+        "price": "0.2",
+        "owner": "0x34d0B59D2E1262FD04445F7768F649fF6DC431a7"
+    },
+    {
+        "id": "product3",
+        "price": "0.05",
+        "owner": "0x34d0B59D2E1262FD04445F7768F649fF6DC431a7"
+    },
+    {
+        "id": "product4",
+        "price": "0.15",
+        "owner": "0x34d0B59D2E1262FD04445F7768F649fF6DC431a7"
+    },
+    {
+        "id": "product5",
+        "price": "0.3",
+        "owner": "0x34d0B59D2E1262FD04445F7768F649fF6DC431a7"
+    }
+]

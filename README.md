@@ -1,11 +1,11 @@
 # 电商平台支付合约
 
-这是一个基于区块链的电商平台支付系统，使用 Chainlink 预言机获取商品信息。该系统支持使用原生代币（如 ETH）和 ERC20 代币进行支付。
+这是一个基于区块链的电商平台支付系统，使用自定义预言机获取商品信息。该系统支持使用原生代币（如 ETH）和 ERC20 代币进行支付。
 
 ## 功能特点
 
 - 支持原生代币（ETH）和 ERC20 代币支付
-- 使用 Chainlink Functions 获取商品信息（价格和所有者）
+- 使用自定义预言机获取商品信息（价格和所有者）
 - 自动验证支付金额与商品价格是否匹配
 - 支持退款机制
 - 安全的资金提取功能
@@ -15,7 +15,6 @@
 - Solidity ^0.8.20
 - Hardhat
 - OpenZeppelin Contracts
-- Chainlink Functions
 
 ## 项目结构
 
@@ -23,14 +22,16 @@
 ├── contracts/
 │   ├── PaymentContract.sol        # 主支付合约
 │   ├── oracle/
-│   │   ├── ProductOracleChainlink.sol  # Chainlink预言机实现
-│   │   └── productInfo.js         # Chainlink Functions源代码
+│   │   └── CustomProductOracle.sol  # 自定义预言机实现
 │   └── mocks/                     # 测试用模拟合约
 │       ├── MockERC20.sol
 │       └── MockProductOracle.sol
 ├── scripts/
 │   ├── deploy.js                  # 部署脚本
-│   └── request-product-info.js    # 请求商品信息脚本
+│   ├── update-product-custom-oracle.js  # 更新商品信息脚本
+│   ├── get-product-custom-oracle.js     # 获取商品信息脚本
+│   ├── batch-update-products.js         # 批量更新商品信息脚本
+│   └── add-updater.js                   # 添加更新者脚本
 ├── test/
 │   └── PaymentContract.test.js    # 测试脚本
 ├── .env.example                   # 环境变量示例
@@ -59,16 +60,6 @@ npm install
 cp .env.example .env
 ```
 
-## 配置 Chainlink Functions
-
-要使用 Chainlink Functions，您需要完成以下步骤：
-
-1. 访问 [Chainlink Functions 订阅管理器](https://functions.chain.link/)
-2. 连接您的钱包并创建一个新的订阅
-3. 为您的订阅添加 LINK 代币
-4. 将您的 ProductOracleChainlink 合约地址添加为消费者
-5. 在 .env 文件中设置您的订阅 ID
-
 ## 部署
 
 1. 编译合约：
@@ -83,19 +74,36 @@ npx hardhat compile
 npx hardhat run scripts/deploy.js --network sepolia
 ```
 
-部署完成后，记录下 PaymentContract 和 ProductOracleChainlink 的地址，并将 ProductOracleChainlink 地址添加到 .env 文件中：
+部署完成后，记录下 PaymentContract 和 CustomProductOracle 的地址，并将 CustomProductOracle 地址添加到 .env 文件中：
 
 ```
 PRODUCT_ORACLE_ADDRESS=your_oracle_contract_address
 ```
 
-## 使用 Chainlink Functions 更新商品信息
+## 使用自定义预言机更新商品信息
 
-1. 确保您已经在 Chainlink Functions 订阅管理器中添加了您的合约地址作为消费者
-2. 运行请求脚本，提供商品 ID：
+1. 添加更新者（如果需要）：
 
 ```bash
-npx hardhat run scripts/request-product-info.js --network sepolia product123
+npm run add-updater
+```
+
+2. 更新单个商品信息：
+
+```bash
+npm run update-product
+```
+
+3. 批量更新商品信息：
+
+```bash
+npm run batch-update
+```
+
+4. 获取商品信息：
+
+```bash
+npm run get-product
 ```
 
 ## 测试
