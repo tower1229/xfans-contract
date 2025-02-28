@@ -7,7 +7,7 @@ import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
-import "@openzeppelin/contracts/security/Pausable.sol";
+import "@openzeppelin/contracts/utils/Pausable.sol";
 
 /**
  * @title PaymentContract
@@ -297,7 +297,7 @@ contract PaymentContract is Ownable, ReentrancyGuard, Pausable {
      */
     function calculateShares(
         uint256 amount
-    ) internal pure returns (uint256 sellerAmount, uint256 platformAmount) {
+    ) internal view returns (uint256 sellerAmount, uint256 platformAmount) {
         sellerAmount = (amount * sellerShareBps) / 100;
         platformAmount = amount - sellerAmount;
         return (sellerAmount, platformAmount);
