@@ -78,14 +78,9 @@ contract PaymentContract is Ownable, ReentrancyGuard, Pausable {
     error OrderAmountTooSmall();
 
     // 事件 - 优化事件参数，减少indexed字段
-    event PaymentCompleted(
-        address indexed token,
-        bytes32 indexed orderId,
-        uint256 totalAmount
-    );
+    event PaymentCompleted(bytes32 indexed orderId);
 
     event PaymentRefunded(
-        address indexed token,
         bytes32 indexed orderId,
         uint256 amount,
         string reason
@@ -356,7 +351,7 @@ contract PaymentContract is Ownable, ReentrancyGuard, Pausable {
             );
         }
 
-        emit PaymentCompleted(token, order.orderId, amount);
+        emit PaymentCompleted(order.orderId);
     }
 
     /**
@@ -407,7 +402,7 @@ contract PaymentContract is Ownable, ReentrancyGuard, Pausable {
 
         // 平台收益保留在合约中，不需要额外转账
 
-        emit PaymentCompleted(NATIVE_TOKEN, order.orderId, msg.value);
+        emit PaymentCompleted(order.orderId);
     }
 
     /**
@@ -461,7 +456,7 @@ contract PaymentContract is Ownable, ReentrancyGuard, Pausable {
             IERC20(token).safeTransfer(to, amount);
         }
 
-        emit PaymentRefunded(token, orderId, amount, reason);
+        emit PaymentRefunded(orderId, amount, reason);
     }
 
     /**
