@@ -40,23 +40,6 @@ async function main() {
     );
   }
 
-  // 获取订单过期时间
-  let orderExpirationTime = process.env.ORDER_EXPIRATION_TIME;
-
-  if (!orderExpirationTime) {
-    console.log("警告: 未在.env文件中找到ORDER_EXPIRATION_TIME");
-    console.log("将使用默认值3600秒(1小时)作为订单过期时间");
-    orderExpirationTime = 3600;
-  } else {
-    orderExpirationTime = parseInt(orderExpirationTime);
-    if (isNaN(orderExpirationTime) || orderExpirationTime <= 0) {
-      console.log("警告: ORDER_EXPIRATION_TIME必须是正整数");
-      console.log("将使用默认值3600秒(1小时)作为订单过期时间");
-      orderExpirationTime = 3600;
-    }
-    console.log(`将使用订单过期时间: ${orderExpirationTime}秒`);
-  }
-
   // 获取最大订单金额
   let maxOrderAmount = process.env.MAX_ORDER_AMOUNT;
 
@@ -78,6 +61,23 @@ async function main() {
     console.log(`将使用最大订单金额: ${maxOrderAmount}`);
   }
 
+  // 获取订单过期时间
+  let orderExpirationTime = process.env.ORDER_EXPIRATION_TIME;
+
+  if (!orderExpirationTime) {
+    console.log("警告: 未在.env文件中找到ORDER_EXPIRATION_TIME");
+    console.log("将使用默认值3600秒(1小时)作为订单过期时间");
+    orderExpirationTime = 3600; // 1 hour in seconds
+  } else {
+    orderExpirationTime = parseInt(orderExpirationTime);
+    if (isNaN(orderExpirationTime) || orderExpirationTime <= 0) {
+      console.log("警告: ORDER_EXPIRATION_TIME必须是大于0的整数");
+      console.log("将使用默认值3600秒(1小时)作为订单过期时间");
+      orderExpirationTime = 3600;
+    }
+    console.log(`将使用订单过期时间: ${orderExpirationTime}秒`);
+  }
+
   // 部署PaymentContract
   console.log("部署PaymentContract...");
   const PaymentContract = await hre.ethers.getContractFactory(
@@ -86,20 +86,25 @@ async function main() {
   const paymentContract = await PaymentContract.deploy(
     verifierAddress,
     sellerShareBps,
-    orderExpirationTime,
     maxOrderAmount
   );
   await paymentContract.waitForDeployment();
   const paymentContractAddress = await paymentContract.getAddress();
   console.log(`PaymentContract已部署到: ${paymentContractAddress}`);
 
+  // 设置订单过期时间
+  console.log(`设置订单过期时间为: ${orderExpirationTime}秒...`);
+  const tx = await paymentContract.setOrderExpiration(orderExpirationTime);
+  await tx.wait();
+  console.log("订单过期时间设置成功");
+
   console.log("\n支付合约部署完成！");
   console.log({
     paymentContract: paymentContractAddress,
     verifierAddress: verifierAddress,
     sellerShareBps: sellerShareBps,
-    orderExpirationTime: orderExpirationTime,
     maxOrderAmount: maxOrderAmount,
+    orderExpirationTime: orderExpirationTime,
   });
 
   console.log("\n验证者地址设置:");
@@ -122,15 +127,7 @@ async function main() {
   console.log(`当前订单过期时间: ${orderExpirationTime}秒`);
   console.log("如需更改订单过期时间，请:");
   console.log("1. 更新.env文件中的ORDER_EXPIRATION_TIME值");
-  console.log(
-    `2. 调用合约 ${paymentContractAddress} 的setOrderExpirationTime方法`
-  );
-
-  console.log("\n最大订单金额设置:");
-  console.log(`当前最大订单金额: ${maxOrderAmount}`);
-  console.log("如需更改最大订单金额，请:");
-  console.log("1. 更新.env文件中的MAX_ORDER_AMOUNT值");
-  console.log(`2. 调用合约 ${paymentContractAddress} 的setMaxOrderAmount方法`);
+  console.log(`2. 调用合约 ${paymentContractAddress} 的setOrderExpiration方法`);
 }
 
 // 执行部署

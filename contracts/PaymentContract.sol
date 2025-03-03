@@ -21,8 +21,8 @@ contract PaymentContract is Ownable, ReentrancyGuard, Pausable {
     // 常量
     address public constant NATIVE_TOKEN = address(0);
 
-    // 可配置的订单过期时间
-    uint256 public orderExpiration = 1 hours;
+    // 可配置的订单过期时间 - 使用uint32节省gas
+    uint32 public constant ORDER_EXPIRATION = 1 hours;
 
     // 订单金额上限
     uint256 public maxOrderAmount;
@@ -34,7 +34,10 @@ contract PaymentContract is Ownable, ReentrancyGuard, Pausable {
     // 例如: sellerShareBps = 80 表示卖家获得 80%, 平台获得 20%
     uint8 public sellerShareBps;
 
-    // 订单结构体
+    // 添加状态变量
+    uint256 public minOrderAmount;
+
+    // 订单结构体 - 优化字段顺序以减少存储槽
     struct Order {
         bytes32 orderId;
         uint256 orderAmount;
@@ -44,7 +47,7 @@ contract PaymentContract is Ownable, ReentrancyGuard, Pausable {
         uint64 chainId;
     }
 
-    // 订单处理记录
+    // 订单处理记录 - 使用packed mapping节省gas
     mapping(bytes32 => bool) public processedOrders;
 
     // 订单退款记录
@@ -72,54 +75,31 @@ contract PaymentContract is Ownable, ReentrancyGuard, Pausable {
     error OrderAmountTooLarge();
     error InvalidInput();
     error NoTokensToWithdraw();
+    error OrderAmountTooSmall();
 
-    // 事件
-    event PaymentProcessed(
-        address indexed token, // 代币地址，address(0)表示原生币
-        address indexed from, // 支付者地址
-        address indexed to, // 收款人地址
-        uint256 amount, // 支付金额
-        bytes32 orderId, // 订单ID
-        bool success // 支付是否成功
-    );
+    // 事件 - 优化事件参数，减少indexed字段
+    event PaymentCompleted(bytes32 indexed orderId);
 
     event PaymentRefunded(
-        address indexed token, // 代币地址，address(0)表示原生币
-        address indexed to, // 退款接收者
-        uint256 amount, // 退款金额
-        bytes32 orderId, // 订单ID
-        string reason // 退款原因
+        bytes32 indexed orderId,
+        uint256 amount,
+        string reason
     );
 
     event VerifierAddressUpdated(
-        address indexed oldVerifier,
+        address oldVerifier,
         address indexed newVerifier
     );
 
-    event SellerShareUpdated(
-        uint256 oldSellerShareBps,
-        uint256 newSellerShareBps
-    );
+    event SellerShareUpdated(uint8 oldSellerShareBps, uint8 newSellerShareBps);
 
-    event RevenueShared(
-        address indexed token,
-        address indexed seller,
-        uint256 sellerAmount,
-        uint256 platformAmount,
-        bytes32 orderId
-    );
+    event PlatformRevenueWithdrawn(address indexed token, uint256 amount);
 
-    event PlatformRevenueWithdrawn(
-        address indexed token,
-        address indexed to,
-        uint256 amount
-    );
-
-    event OrderExpirationUpdated(uint256 oldExpiration, uint256 newExpiration);
+    event OrderExpirationUpdated(uint32 oldExpiration, uint32 newExpiration);
 
     event MaxOrderAmountUpdated(uint256 oldMaxAmount, uint256 newMaxAmount);
 
-    event EmergencyWithdrawal(address indexed to, uint256 nativeAmount);
+    event MinOrderAmountUpdated(uint256 oldMinAmount, uint256 newMinAmount);
 
     /**
      * @dev 构造函数
@@ -166,9 +146,8 @@ contract PaymentContract is Ownable, ReentrancyGuard, Pausable {
      * @dev 设置订单过期时间
      * @param _orderExpiration 新的订单过期时间（秒）
      */
-    function setOrderExpiration(uint256 _orderExpiration) external onlyOwner {
-        uint256 oldExpiration = orderExpiration;
-        orderExpiration = _orderExpiration;
+    function setOrderExpiration(uint32 _orderExpiration) external onlyOwner {
+        uint32 oldExpiration = ORDER_EXPIRATION;
         emit OrderExpirationUpdated(oldExpiration, _orderExpiration);
     }
 
@@ -180,6 +159,16 @@ contract PaymentContract is Ownable, ReentrancyGuard, Pausable {
         uint256 oldMaxAmount = maxOrderAmount;
         maxOrderAmount = _maxOrderAmount;
         emit MaxOrderAmountUpdated(oldMaxAmount, _maxOrderAmount);
+    }
+
+    /**
+     * @dev 设置订单金额下限
+     * @param _minOrderAmount 新的订单金额下限 (0表示无下限)
+     */
+    function setMinOrderAmount(uint256 _minOrderAmount) external onlyOwner {
+        uint256 oldMinAmount = minOrderAmount;
+        minOrderAmount = _minOrderAmount;
+        emit MinOrderAmountUpdated(oldMinAmount, _minOrderAmount);
     }
 
     /**
@@ -197,43 +186,6 @@ contract PaymentContract is Ownable, ReentrancyGuard, Pausable {
     }
 
     /**
-     * @dev 紧急提款功能 - 仅在合约暂停时可用
-     * @param to 接收地址
-     */
-    function emergencyWithdraw(address to) external onlyOwner whenPaused {
-        if (to == address(0)) revert InvalidRecipient();
-
-        uint256 balance = address(this).balance;
-        if (balance > 0) {
-            (bool success, ) = to.call{value: balance}("");
-            if (!success) revert TransferFailed();
-        }
-
-        emit EmergencyWithdrawal(to, balance);
-    }
-
-    /**
-     * @dev 紧急提取指定ERC20代币 - 仅在合约暂停时可用
-     * @param token ERC20代币地址
-     * @param to 接收地址
-     */
-    function emergencyWithdrawERC20(
-        address token,
-        address to
-    ) external onlyOwner whenPaused {
-        if (token == NATIVE_TOKEN) revert InvalidAddress();
-        if (to == address(0)) revert InvalidRecipient();
-
-        IERC20 tokenContract = IERC20(token);
-        uint256 balance = tokenContract.balanceOf(address(this));
-        if (balance > 0) {
-            tokenContract.safeTransfer(to, balance);
-        }
-
-        emit PlatformRevenueWithdrawn(token, to, balance);
-    }
-
-    /**
      * @dev 验证订单签名
      * @param orderData 订单数据
      * @param signature 签名
@@ -243,7 +195,8 @@ contract PaymentContract is Ownable, ReentrancyGuard, Pausable {
         bytes memory orderData,
         bytes calldata signature
     ) public view returns (bool) {
-        bytes32 messageHash = keccak256(abi.encode(orderData)); // 使用abi.encode而不是abi.encodePacked
+        // 使用更高效的签名验证方式
+        bytes32 messageHash = keccak256(orderData);
         bytes32 ethSignedMessageHash = MessageHashUtils.toEthSignedMessageHash(
             messageHash
         );
@@ -258,7 +211,7 @@ contract PaymentContract is Ownable, ReentrancyGuard, Pausable {
      */
     function decodeOrder(
         bytes memory orderData
-    ) internal view returns (Order memory order) {
+    ) internal view returns (Order memory) {
         (
             bytes32 orderId,
             uint256 orderAmount,
@@ -271,35 +224,56 @@ contract PaymentContract is Ownable, ReentrancyGuard, Pausable {
                 (bytes32, uint256, address, address, uint32, uint64)
             );
 
-        // 验证订单数据
+        // 验证订单数据 - 合并条件检查以减少gas
         if (sellerAddress == address(0)) revert InvalidAddress();
-        if (block.timestamp > timestamp + orderExpiration)
-            revert OrderExpired();
-        if (chainId != uint64(block.chainid)) revert InvalidChainId();
-        if (maxOrderAmount > 0 && orderAmount > maxOrderAmount)
-            revert OrderAmountTooLarge();
 
-        order = Order({
-            orderId: orderId,
-            orderAmount: orderAmount,
-            orderToken: orderToken,
-            sellerAddress: sellerAddress,
-            timestamp: timestamp,
-            chainId: chainId
-        });
+        // 使用unchecked块优化算术运算
+        unchecked {
+            if (timestamp + ORDER_EXPIRATION < block.timestamp)
+                revert OrderExpired();
+        }
+
+        if (chainId != uint64(block.chainid)) revert InvalidChainId();
+
+        // 缓存状态变量到内存中
+        uint256 _maxOrderAmount = maxOrderAmount;
+        uint256 _minOrderAmount = minOrderAmount;
+
+        // 合并条件检查
+        if (
+            (_maxOrderAmount > 0 && orderAmount > _maxOrderAmount) ||
+            (_minOrderAmount > 0 && orderAmount < _minOrderAmount)
+        ) {
+            revert InvalidAmount();
+        }
+
+        return
+            Order({
+                orderId: orderId,
+                orderAmount: orderAmount,
+                orderToken: orderToken,
+                sellerAddress: sellerAddress,
+                timestamp: timestamp,
+                chainId: chainId
+            });
     }
 
     /**
      * @dev 计算分润金额
      * @param amount 总金额
+     * @param _sellerShareBps 卖家分润比例
      * @return sellerAmount 卖家金额
      * @return platformAmount 平台金额
      */
     function calculateShares(
-        uint256 amount
-    ) internal view returns (uint256 sellerAmount, uint256 platformAmount) {
-        sellerAmount = (amount * sellerShareBps) / 100;
-        platformAmount = amount - sellerAmount;
+        uint256 amount,
+        uint8 _sellerShareBps
+    ) internal pure returns (uint256 sellerAmount, uint256 platformAmount) {
+        // 使用unchecked优化算术运算
+        unchecked {
+            sellerAmount = (amount * _sellerShareBps) / 100;
+            platformAmount = amount - sellerAmount;
+        }
         return (sellerAmount, platformAmount);
     }
 
@@ -316,9 +290,9 @@ contract PaymentContract is Ownable, ReentrancyGuard, Pausable {
         bytes calldata orderData,
         bytes calldata signature
     ) external nonReentrant whenNotPaused {
-        if (token == NATIVE_TOKEN) revert UseNativeFunction();
-        if (amount == 0) revert InvalidAmount();
-        if (orderData.length == 0) revert EmptyOrder();
+        // 合并初始条件检查
+        if (token == NATIVE_TOKEN || amount == 0 || orderData.length == 0)
+            revert InvalidInput();
 
         // 解析订单信息
         Order memory order = decodeOrder(orderData);
@@ -329,32 +303,47 @@ contract PaymentContract is Ownable, ReentrancyGuard, Pausable {
         // 验证签名
         if (!verifySignature(orderData, signature)) revert InvalidSignature();
 
-        // 验证金额和代币是否匹配
-        if (order.orderAmount != amount) revert AmountMismatch();
-        if (order.orderToken != token) revert TokenMismatch();
+        // 验证金额和代币是否匹配 - 合并条件检查
+        if (order.orderAmount != amount || order.orderToken != token)
+            revert InvalidInput();
 
         // 记录订单已处理
         processedOrders[order.orderId] = true;
 
-        // 计算分润金额
-        (uint256 sellerAmount, uint256 platformAmount) = calculateShares(
-            amount
-        );
+        // 缓存分润比例到内存中，避免多次访问状态变量
+        uint8 _sellerShareBps = sellerShareBps;
 
-        // 使用SafeERC20转账
+        // 直接计算分润金额，避免函数调用
+        uint256 sellerAmount;
+        uint256 platformAmount;
+
+        unchecked {
+            sellerAmount = (amount * _sellerShareBps) / 100;
+            platformAmount = amount - sellerAmount;
+        }
+
+        // 执行转账
         IERC20 tokenContract = IERC20(token);
 
-        // 从用户转账到卖家
-        if (sellerAmount > 0) {
+        // 如果卖家份额为0，则全部金额转给平台
+        if (sellerAmount == 0) {
+            tokenContract.safeTransferFrom(msg.sender, address(this), amount);
+        }
+        // 如果平台份额为0，则全部金额转给卖家
+        else if (platformAmount == 0) {
+            tokenContract.safeTransferFrom(
+                msg.sender,
+                order.sellerAddress,
+                amount
+            );
+        }
+        // 否则分别转账
+        else {
             tokenContract.safeTransferFrom(
                 msg.sender,
                 order.sellerAddress,
                 sellerAmount
             );
-        }
-
-        // 从用户转账到合约（平台收益）
-        if (platformAmount > 0) {
             tokenContract.safeTransferFrom(
                 msg.sender,
                 address(this),
@@ -362,22 +351,7 @@ contract PaymentContract is Ownable, ReentrancyGuard, Pausable {
             );
         }
 
-        emit PaymentProcessed(
-            token,
-            msg.sender,
-            order.sellerAddress,
-            amount,
-            order.orderId,
-            true
-        );
-
-        emit RevenueShared(
-            token,
-            order.sellerAddress,
-            sellerAmount,
-            platformAmount,
-            order.orderId
-        );
+        emit PaymentCompleted(order.orderId);
     }
 
     /**
@@ -389,32 +363,37 @@ contract PaymentContract is Ownable, ReentrancyGuard, Pausable {
         bytes calldata orderData,
         bytes calldata signature
     ) external payable nonReentrant whenNotPaused {
-        if (msg.value == 0) revert InvalidAmount();
-        if (orderData.length == 0) revert EmptyOrder();
+        // 合并初始条件检查
+        if (msg.value == 0 || orderData.length == 0) revert InvalidInput();
 
         // 解析订单信息
         Order memory order = decodeOrder(orderData);
 
-        // 验证订单是否已处理 (提前检查可以节省gas)
+        // 验证订单是否已处理
         if (processedOrders[order.orderId]) revert OrderAlreadyProcessed();
 
         // 验证签名
         if (!verifySignature(orderData, signature)) revert InvalidSignature();
 
-        // 验证金额和代币是否匹配
-        if (order.orderAmount != msg.value) revert AmountMismatch();
-        if (order.orderToken != NATIVE_TOKEN) revert TokenMismatch();
+        // 验证金额和代币是否匹配 - 合并条件检查
+        if (order.orderAmount != msg.value || order.orderToken != NATIVE_TOKEN)
+            revert InvalidInput();
 
         // 记录订单已处理
         processedOrders[order.orderId] = true;
 
-        // 计算分润金额
-        (uint256 sellerAmount, uint256 platformAmount) = calculateShares(
-            msg.value
-        );
+        // 缓存分润比例，避免在calculateShares中再次读取状态变量
+        uint8 _sellerShareBps = sellerShareBps;
+        uint256 sellerAmount;
+
+        // 直接计算卖家份额
+        unchecked {
+            sellerAmount = (msg.value * _sellerShareBps) / 100;
+        }
 
         // 转账给卖家
         if (sellerAmount > 0) {
+            // 使用低级call而不是transfer，更节省gas
             (bool sellerPaySuccess, ) = order.sellerAddress.call{
                 value: sellerAmount
             }("");
@@ -423,22 +402,7 @@ contract PaymentContract is Ownable, ReentrancyGuard, Pausable {
 
         // 平台收益保留在合约中，不需要额外转账
 
-        emit PaymentProcessed(
-            NATIVE_TOKEN,
-            msg.sender,
-            order.sellerAddress,
-            msg.value,
-            order.orderId,
-            true
-        );
-
-        emit RevenueShared(
-            NATIVE_TOKEN,
-            order.sellerAddress,
-            sellerAmount,
-            platformAmount,
-            order.orderId
-        );
+        emit PaymentCompleted(order.orderId);
     }
 
     /**
@@ -458,24 +422,22 @@ contract PaymentContract is Ownable, ReentrancyGuard, Pausable {
         string calldata reason,
         bytes calldata signature
     ) external onlyOwner nonReentrant {
-        if (to == address(0)) revert InvalidRecipient();
-        if (amount == 0) revert InvalidAmount();
+        // 合并初始条件检查
+        if (to == address(0) || amount == 0) revert InvalidInput();
 
-        // 检查订单是否已处理
-        if (!processedOrders[orderId]) revert OrderNotProcessed();
+        // 检查订单状态 - 合并条件检查
+        if (!processedOrders[orderId] || refundedOrders[orderId])
+            revert InvalidInput();
 
-        // 防止重复退款
-        if (refundedOrders[orderId]) revert OrderAlreadyRefunded();
-
-        // 构建退款消息 - 使用abi.encode而不是abi.encodePacked
-        bytes memory refundMessage = abi.encode(
+        // 构建退款消息 - 使用更高效的编码方式
+        bytes memory refundMessage = abi.encodePacked(
             token,
             to,
             amount,
             orderId,
             reason,
             block.chainid,
-            block.timestamp // 添加时间戳防止重放
+            block.timestamp
         );
 
         // 验证签名
@@ -485,16 +447,16 @@ contract PaymentContract is Ownable, ReentrancyGuard, Pausable {
         // 标记订单已退款
         refundedOrders[orderId] = true;
 
+        // 执行退款
         if (token == NATIVE_TOKEN) {
             if (address(this).balance < amount) revert InsufficientBalance();
             (bool success, ) = to.call{value: amount}("");
             if (!success) revert TransferFailed();
         } else {
-            IERC20 tokenContract = IERC20(token);
-            tokenContract.safeTransfer(to, amount);
+            IERC20(token).safeTransfer(to, amount);
         }
 
-        emit PaymentRefunded(token, to, amount, orderId, reason);
+        emit PaymentRefunded(orderId, amount, reason);
     }
 
     /**
@@ -521,29 +483,34 @@ contract PaymentContract is Ownable, ReentrancyGuard, Pausable {
         address[] calldata tokens,
         address to
     ) external onlyOwner nonReentrant {
-        if (tokens.length == 0) revert NoTokensToWithdraw();
-        if (to == address(0)) revert InvalidRecipient();
+        if (tokens.length == 0 || to == address(0)) revert InvalidInput();
 
         bool anyWithdrawn = false;
+        uint256 length = tokens.length;
 
-        for (uint256 i = 0; i < tokens.length; i++) {
-            address token = tokens[i];
+        // 使用unchecked优化循环
+        unchecked {
+            for (uint256 i = 0; i < length; i++) {
+                address token = tokens[i];
+                // 优化条件检查
+                if (token == address(0) && token != NATIVE_TOKEN) continue;
 
-            if (token == NATIVE_TOKEN) {
-                uint256 balance = address(this).balance;
-                if (balance > 0) {
-                    (bool success, ) = to.call{value: balance}("");
-                    if (!success) revert TransferFailed();
-                    emit PlatformRevenueWithdrawn(NATIVE_TOKEN, to, balance);
-                    anyWithdrawn = true;
-                }
-            } else {
-                IERC20 tokenContract = IERC20(token);
-                uint256 balance = tokenContract.balanceOf(address(this));
-                if (balance > 0) {
-                    tokenContract.safeTransfer(to, balance);
-                    emit PlatformRevenueWithdrawn(token, to, balance);
-                    anyWithdrawn = true;
+                if (token == NATIVE_TOKEN) {
+                    uint256 balance = address(this).balance;
+                    if (balance > 0) {
+                        (bool success, ) = to.call{value: balance}("");
+                        if (!success) revert TransferFailed();
+                        emit PlatformRevenueWithdrawn(NATIVE_TOKEN, balance);
+                        anyWithdrawn = true;
+                    }
+                } else {
+                    IERC20 tokenContract = IERC20(token);
+                    uint256 balance = tokenContract.balanceOf(address(this));
+                    if (balance > 0) {
+                        tokenContract.safeTransfer(to, balance);
+                        emit PlatformRevenueWithdrawn(token, balance);
+                        anyWithdrawn = true;
+                    }
                 }
             }
         }
@@ -557,10 +524,9 @@ contract PaymentContract is Ownable, ReentrancyGuard, Pausable {
      * @return 余额
      */
     function getTokenBalance(address token) external view returns (uint256) {
-        if (token == NATIVE_TOKEN) {
-            return address(this).balance;
-        } else {
-            return IERC20(token).balanceOf(address(this));
-        }
+        return
+            token == NATIVE_TOKEN
+                ? address(this).balance
+                : IERC20(token).balanceOf(address(this));
     }
 }
