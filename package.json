@@ -14,7 +14,8 @@
         "resume": "hardhat run scripts/manage-payment-contract.js resume --network sepolia",
         "node": "hardhat node",
         "lint": "solhint 'contracts/**/*.sol'",
-        "coverage": "hardhat coverage"
+        "coverage": "hardhat coverage",
+        "export-abi": "hardhat run scripts/exportABI.js"
     },
     "keywords": [
         "ethereum",
